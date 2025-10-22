@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Proctored Interview</title>
+  <style>
+    body {
+      background-color: #f9fafb;
+      font-family: "Segoe UI", sans-serif;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    header {
+      background: #2563eb;
+      color: white;
+      padding: 15px 25px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 1rem;
+    }
+    #timer { font-weight: bold; color: #ffeb3b; }
+    .container {
+      flex: 1;
+      display: flex;
+      flex-direction: row;
+      margin: 20px;
+      gap: 20px;
+    }
+    .question-box, .options-box {
+      background: white;
+      border-radius: 10px;
+      padding: 20px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+    }
+    .question-box { flex: 1.5; display: flex; flex-direction: column; justify-content: center; }
+    .options-box { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+    .option {
+      background: #f3f4f6; margin: 8px 0; padding: 12px; border-radius: 8px;
+      cursor: pointer; border: 1px solid transparent; transition: 0.3s;
+    }
+    .option:hover { background: #dbeafe; border-color: #2563eb; }
+    .warning { color: red; font-weight: bold; text-align: center; margin-top: 10px; height: 1.5em; }
+    #complete-btn {
+      margin: 20px auto; background: #2563eb; color: white; border: none;
+      padding: 12px 20px; border-radius: 6px; cursor: pointer; font-size: 1rem;
+      display: none; transition: background 0.3s;
+    }
+    #complete-btn:hover { background: #1d4ed8; }
+  </style>
+</head>
+<body>
+  <header>
+    <div><strong>Proctored Interview System</strong></div>
+    <div id="timer">Time Left: 60s</div>
+  </header>
+
+  <div class="container">
+    <div class="question-box" id="question-container"><h2>Loading question...</h2></div>
+    <div class="options-box" id="options-container"></div>
+  </div>
+
+  <div id="warning" class="warning"></div>
+  <button id="complete-btn">Complete Test</button>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+    import { getFirestore, collection, addDoc } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyDv1xMsf_D-UJ4DzomchRG6dJfyqbkOmWQ",
+      authDomain: "proctored-test-fd57e.firebaseapp.com",
+      projectId: "proctored-test-fd57e",
+      storageBucket: "proctored-test-fd57e.firebasestorage.app",
+      messagingSenderId: "752147995647",
+      appId: "1:752147995647:web:f2936983f832ddeb6c25ca"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+
+    const totalQuestions = {{ total }};
+    let current = 0;
+    let timerInterval;
+    let timeLeft = 60;
+
+    const startTime = new Date();
+
+    async function loadQuestion() {
+      if (current >= totalQuestions) {
+        document.getElementById("question-container").innerHTML = "<h2>All questions completed!</h2>";
+        document.getElementById("options-container").innerHTML = "";
+        document.getElementById("complete-btn").style.display = "block";
+        document.getElementById("timer").innerText = "";
+        return;
+      }
+      const res = await fetch(`/get_question/${current}`);
+      const data = await res.json();
+      if (data.done) return;
+
+      document.getElementById("question-container").innerHTML = `<h2>Q${current + 1}. ${data.question}</h2>`;
+      document.getElementById("options-container").innerHTML = data.options
+        .map(opt => `<div class='option' onclick='submitAnswer("${opt}")'>${opt}</div>`).join("");
+
+      resetTimer();
+    }
+
+    function resetTimer() {
+      clearInterval(timerInterval);
+      timeLeft = 60;
+      document.getElementById("timer").innerText = `Time Left: ${timeLeft}s`;
+      timerInterval = setInterval(() => {
+        document.getElementById("timer").innerText = `Time Left: ${timeLeft}s`;
+        if (timeLeft <= 0) {
+          clearInterval(timerInterval);
+          submitAnswer(null);
+        }
+        timeLeft--;
+      }, 1000);
+    }
+
+    async function submitAnswer(answer) {
+      await fetch("/submit_answer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ index: current, answer }),
+      });
+      current++;
+      loadQuestion();
+    }
+
+    async function monitorCamera() {
+      const video = document.createElement("video");
+      video.style.display = "none";
+      document.body.appendChild(video);
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      video.srcObject = stream;
+      video.play();
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      setInterval(async () => {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+        const formData = new FormData();
+        formData.append("frame", blob);
+        const res = await fetch("/upload_frame", { method: "POST", body: formData });
+        const data = await res.json();
+        if (data.warning) {
+          alert(data.warning);
+        }
+      }, 4000);
+    }
+
+    async function completeTest() {
+      const res = await fetch("/finish", { method: "POST" });
+      const data = await res.json();
+
+      const endTime = new Date();
+      const duration = Math.floor((endTime - startTime) / 1000);
+
+      await addDoc(collection(db, "results"), {
+        name: data.name,
+        score: data.score,
+        malpractice: data.malpractice,
+        duration: data.duration,
+        timestamp: new Date().toISOString()
+      });
+
+      alert("✅ Your responses are submitted. You can close this tab now.");
+    }
+
+    document.getElementById("complete-btn").addEventListener("click", completeTest);
+    window.submitAnswer = submitAnswer;
+    loadQuestion();
+    monitorCamera();
+  </script>
+</body>
+</html>
